@@ -429,4 +429,64 @@ public class MockStatic {
             session.finishMocking();
         }
     }
+
+    @Test
+    public void testGetClassMethodWasCalledOnShallowStack() throws Exception {
+        final java.util.concurrent.atomic.AtomicReference<Class<?>> resultRef = new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<Throwable> exceptionRef = new java.util.concurrent.atomic.AtomicReference<>();
+
+        // Start a mockito session to register the active StaticMockMethodAdvice instance
+        MockitoSession session = mockitoSession().spyStatic(NoDefaultConstructorClass.class).startMocking();
+        try {
+            // Retrieve the active StaticMockMethodAdvice instance from MockMethodDispatcher
+            Class<?> dispatcherClass = Class.forName("com.android.dx.mockito.inline.MockMethodDispatcher");
+            java.lang.reflect.Field instanceField = dispatcherClass.getDeclaredField("INSTANCE");
+            instanceField.setAccessible(true);
+            java.util.Map<?, ?> dispatchers = (java.util.Map<?, ?>) instanceField.get(null);
+
+            Object adviceInstance = null;
+            for (Object dispatcher : dispatchers.values()) {
+                java.lang.reflect.Field adviceField = dispatcherClass.getDeclaredField("mAdvice");
+                adviceField.setAccessible(true);
+                Object advice = adviceField.get(dispatcher);
+                if (advice.getClass().getName().equals("com.android.dx.mockito.inline.StaticMockMethodAdvice")) {
+                    adviceInstance = advice;
+                    break;
+                }
+            }
+
+            assertNotNull("StaticMockMethodAdvice instance not found", adviceInstance);
+
+            final Object finalAdviceInstance = adviceInstance;
+            final Class<?> adviceClass = adviceInstance.getClass();
+
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Class<?> methodDescClass = Class.forName("com.android.dx.mockito.inline.StaticMockMethodAdvice$MethodDesc");
+                        java.lang.reflect.Constructor<?> methodDescConst = methodDescClass.getDeclaredConstructor(String.class);
+                        methodDescConst.setAccessible(true);
+                        Object methodDesc = methodDescConst.newInstance("com.android.dx.mockito.inline.extended.tests.MockStatic$NoDefaultConstructorClass#getLastId()");
+
+                        java.lang.reflect.Method getClassMethod = adviceClass
+                                .getDeclaredMethod("getClassMethodWasCalledOn", methodDescClass);
+                        getClassMethod.setAccessible(true);
+
+                        Class<?> result = (Class<?>) getClassMethod.invoke(finalAdviceInstance, methodDesc);
+                        resultRef.set(result);
+                    } catch (Throwable e) {
+                        exceptionRef.set(e);
+                    }
+                }
+            });
+            t.start();
+            t.join();
+
+            assertNull(exceptionRef.get());
+            assertEquals(NoDefaultConstructorClass.class, resultRef.get());
+        } finally {
+            session.finishMocking();
+        }
+    }
 }
