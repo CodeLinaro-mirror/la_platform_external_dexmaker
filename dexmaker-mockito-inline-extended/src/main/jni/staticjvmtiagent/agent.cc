@@ -766,6 +766,7 @@ namespace com_android_dx_mockito_inline {
         memset(&caps, 0, sizeof(caps));
         caps.can_retransform_classes = 1;
 
+        jint numFrames = 0;
         jvmtiError error = jvmtiEnv->AddCapabilities(&caps);
         GOTO_ON_ERROR(unregister_env_and_exit);
 
@@ -774,10 +775,15 @@ namespace com_android_dx_mockito_inline {
         cb.ClassFileLoadHook = InspectClass;
 
         jvmtiFrameInfo frameInfo[REALMETHOD_CALL_STACK_FRAME + 1];
-        jint numFrames;
+        memset(frameInfo, 0, sizeof(frameInfo));
         error = jvmtiEnv->GetStackTrace(nullptr, 0, REALMETHOD_CALL_STACK_FRAME + 1, frameInfo,
                                         &numFrames);
         GOTO_ON_ERROR(unregister_env_and_exit);
+
+        if (numFrames < DIRECT_CALL_STACK_FRAME + 1) {
+            error = JVMTI_ERROR_ILLEGAL_ARGUMENT;
+            goto unregister_env_and_exit;
+        }
 
         // Method might be called directly or as 'real method' (see
         // StaticMockMethodAdvice.SuperMethodCall#invoke). Hence the real caller might be in stack
@@ -787,15 +793,31 @@ namespace com_android_dx_mockito_inline {
         if (numFrames < REALMETHOD_CALL_STACK_FRAME) {
             callingFrameNum = DIRECT_CALL_STACK_FRAME;
         } else {
-            char *directCallMethodName;
+            char *directCallMethodName = nullptr;
 
-            jvmtiEnv->GetMethodName(frameInfo[DIRECT_CALL_STACK_FRAME].method,
-                                    &directCallMethodName, nullptr, nullptr);
-            if (strcmp(directCallMethodName, "invoke") == 0) {
+            if (frameInfo[DIRECT_CALL_STACK_FRAME].method == nullptr) {
+                error = JVMTI_ERROR_INVALID_METHODID;
+                goto unregister_env_and_exit;
+            }
+
+            error = jvmtiEnv->GetMethodName(frameInfo[DIRECT_CALL_STACK_FRAME].method,
+                                            &directCallMethodName, nullptr, nullptr);
+            GOTO_ON_ERROR(unregister_env_and_exit);
+
+            if (directCallMethodName != nullptr && strcmp(directCallMethodName, "invoke") == 0) {
                 callingFrameNum = REALMETHOD_CALL_STACK_FRAME;
             } else {
                 callingFrameNum = DIRECT_CALL_STACK_FRAME;
             }
+
+            if (directCallMethodName != nullptr) {
+                jvmtiEnv->Deallocate(reinterpret_cast<unsigned char*>(directCallMethodName));
+            }
+        }
+
+        if (callingFrameNum >= numFrames || frameInfo[callingFrameNum].method == nullptr) {
+            error = JVMTI_ERROR_ILLEGAL_ARGUMENT;
+            goto unregister_env_and_exit;
         }
 
         jclass callingClass;

@@ -184,6 +184,9 @@ class StaticMockMethodAdvice {
             }
 
             String calledClassName = nativeGetCalledClassName(Thread.currentThread());
+            if (calledClassName == null) {
+                return classDeclaringMethod;
+            }
             return Class.forName(calledClassName);
         }
     }
